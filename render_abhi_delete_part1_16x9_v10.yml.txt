@@ -1,0 +1,221 @@
+name: Render Abhi DELETE Power Part 1 v10 Final (16:9 3D)
+
+on:
+  workflow_dispatch:
+    inputs:
+      render_mode:
+        description: "Run keyframes_only (~90s) to check medium hair, then full_video!"
+        required: true
+        default: "keyframes_only"
+        type: choice
+        options:
+          - "keyframes_only"
+          - "full_video"
+      fps:
+        description: "Frames per second (used for full_video mode)"
+        required: true
+        default: "15"
+        type: choice
+        options:
+          - "15"
+          - "20"
+          - "24"
+      resolution:
+        description: "Horizontal 16:9 YouTube Resolution"
+        required: true
+        default: "1280x720"
+        type: choice
+        options:
+          - "1280x720"
+          - "1920x1080"
+
+jobs:
+  preflight:
+    name: Pre-Flight Syntax & Helper Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unpack v10 Final ZIP
+        run: |
+          if [ -f abhi-delete-power-part1-16x9-v10.zip ]; then
+            unzip -o abhi-delete-power-part1-16x9-v10.zip
+          else
+            ZIP_FILE=$(ls -t abhi-delete-power-part1*.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then unzip -o "$ZIP_FILE"; fi
+          fi
+          ls -lh
+
+      - name: Run Pre-Flight Syntax & Audio Gate
+        run: python render_video.py --preflight
+
+  render_keyframes:
+    name: Fast Keyframes Preview (25 HD Shots + Collage + Exact-Synced Preview MP4)
+    needs: preflight
+    if: ${{ (inputs.render_mode || 'keyframes_only') == 'keyframes_only' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unpack v10 Final ZIP
+        run: |
+          if [ -f abhi-delete-power-part1-16x9-v10.zip ]; then
+            unzip -o abhi-delete-power-part1-16x9-v10.zip
+          else
+            ZIP_FILE=$(ls -t abhi-delete-power-part1*.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then unzip -o "$ZIP_FILE"; fi
+          fi
+
+      - name: Fast Install Playwright, Pillow & Verify FFmpeg
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+          ffmpeg -version | head -n 1
+          python -m pip install --upgrade pip
+          pip install playwright pillow
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Render 25 HD v10 Keyframes + Collage + Exact-Synced Preview Video
+        run: |
+          RES="${{ inputs.resolution || '1280x720' }}"
+          W="${RES%x*}"
+          H="${RES#*x}"
+          python render_video.py \
+            --keyframes-only \
+            --width "$W" \
+            --height "$H" \
+            --out-dir keyframes_out \
+            --audio part1_audio.wav \
+            --preview-mp4 abhi_delete_power_part1_16x9_v10_keyframes_preview.mp4 \
+            --collage part1_16x9_v10_keyframes_collage.jpg
+
+      - name: Upload v10 Keyframes & Preview (auto-deletes in 2 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: abhi-part1-v10-keyframes-run-${{ github.run_number }}
+          path: |
+            part1_16x9_v10_keyframes_collage.jpg
+            abhi_delete_power_part1_16x9_v10_keyframes_preview.mp4
+            keyframes_out/keyframes/*.jpg
+          retention-days: 2
+
+  render_chunks:
+    name: Full 3D Video — Chunk ${{ matrix.chunk }} / 4
+    needs: preflight
+    if: ${{ inputs.render_mode == 'full_video' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        chunk: [0, 1, 2, 3]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unpack v10 Final ZIP
+        run: |
+          if [ -f abhi-delete-power-part1-16x9-v10.zip ]; then
+            unzip -o abhi-delete-power-part1-16x9-v10.zip
+          else
+            ZIP_FILE=$(ls -t abhi-delete-power-part1*.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then unzip -o "$ZIP_FILE"; fi
+          fi
+
+      - name: Fast Install Playwright, Pillow & Verify FFmpeg
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+          ffmpeg -version | head -n 1
+          python -m pip install --upgrade pip
+          pip install playwright pillow
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Render Parallel v10 16:9 3D Chunk ${{ matrix.chunk }}
+        run: |
+          RES="${{ inputs.resolution || '1280x720' }}"
+          FPS="${{ inputs.fps || '15' }}"
+          W="${RES%x*}"
+          H="${RES#*x}"
+          python render_video.py \
+            --chunk-index "${{ matrix.chunk }}" \
+            --total-chunks 4 \
+            --fps "$FPS" \
+            --width "$W" \
+            --height "$H" \
+            --out-dir "chunk_out_${{ matrix.chunk }}"
+
+      - name: Upload Temp Chunk Artifact (auto-deletes in 1 day)
+        uses: actions/upload-artifact@v4
+        with:
+          name: part1-v10-chunk-${{ matrix.chunk }}
+          path: chunk_out_${{ matrix.chunk }}
+          retention-days: 1
+
+  merge_final:
+    name: Stitch Final 16:9 v10 MP4 + Telugu Audio & Collage
+    needs: render_chunks
+    if: ${{ inputs.render_mode == 'full_video' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unpack v10 Final ZIP
+        run: |
+          if [ -f abhi-delete-power-part1-16x9-v10.zip ]; then
+            unzip -o abhi-delete-power-part1-16x9-v10.zip
+          else
+            ZIP_FILE=$(ls -t abhi-delete-power-part1*.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then unzip -o "$ZIP_FILE"; fi
+          fi
+
+      - name: Install Pillow & Verify FFmpeg
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+          pip install pillow
+
+      - name: Download All 4 Rendered Chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part1-v10-chunk-*
+          path: downloaded_chunks
+
+      - name: Merge 4 Chunks + Sync Telugu Audio + Build Collage
+        run: |
+          python render_video.py \
+            --merge-chunks \
+            --chunks-dir downloaded_chunks \
+            --audio part1_audio.wav \
+            --output abhi_delete_power_part1_16x9_v10.mp4 \
+            --collage part1_16x9_v10_keyframes_collage.jpg
+
+      - name: Upload Final 16:9 v10 Video MP4 (auto-deletes in 2 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: abhi-delete-power-part1-v10-run-${{ github.run_number }}
+          path: |
+            abhi_delete_power_part1_16x9_v10.mp4
+            part1_16x9_v10_keyframes_collage.jpg
+          retention-days: 2
